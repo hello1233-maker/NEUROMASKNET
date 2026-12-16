@@ -58,7 +58,7 @@ python neuromask-net
 |  | ListenNet | 54.8 ± 4.4 | 55.1 ± 4.2 |
 |  | DARNet | 55.6 ± 4.1 | 55.6 ± 4.0 |
 |  | FD-ARL | 57.7 ± 4.68 | 58.1 ± 4.42 |
-|  | **NeuroMaskNet (Ours)** | **57.8 ± 3.5** | **59.1 ± 3.7** |
+|  | **NeuroMaskNet (Ours)** | **58.2 ± 3.5** | **58.9 ± 3.7** |
 | **AVED-Audio** | SSF-CNN | 51.2 ± 3.1 | 51.4 ± 3.9 |
 |  | DBPNet | 52.1 ± 4.2 | 52.8 ± 4.3 |
 |  | ListenNet | 51.4 ± 4.2 | 52.6 ± 4.1 |
@@ -80,7 +80,7 @@ Ablation experiments are conducted on DTU using a 1-second EEG window.
 
 | Method | Accuracy (%) |
 | --- | ---: |
-| **NeuroMaskNet (Ours)** | **57.8 ± 3.5** |
+| **NeuroMaskNet (Ours)** | **58.2 ± 3.5** |
 | w/o pro, SIB, adv, recon | 56.3 ± 4.42 |
 | w/o pro, SIB | 56.9 ± 4.17 |
 | w/o adv, recon | 56.0 ± 4.21 |
