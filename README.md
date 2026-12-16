@@ -2,7 +2,7 @@
 
 ![Conference](https://img.shields.io/badge/Conference-ICASSP%202027-blue)
 
-**Authors:** Tasleem Kausar, Yun Lu  
+**Authors:** Tasleem Kausar, Yun Lu, Qibing Bai  
 **Affiliation:** School of Artificial Intelligence, The Chinese University of Hong Kong, Shenzhen, China
 
 ---
