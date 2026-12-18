@@ -30,8 +30,6 @@ def set_seed(seed=42):
         torch.cuda.manual_seed_all(seed)
 
 
-
-
 class AvgMeter:
     def __init__(self, name="Metric"):
         self.name = name
@@ -50,21 +48,9 @@ def get_lr(optimizer):
         return param_group["lr"]
 
 
-
-
 class AVED_AAD_Dataset(Dataset):
-    """
-    AVED loader adapted to the exact model/training pipeline in the DTU code.
 
-    Expected files:
-        root/sub1.npz, root/sub2.npz, ..., root/sub10.npz
 
-    Expected NPZ keys:
-        eeg   : EEG segments
-        label : binary attended-direction labels
-
-    Each sample is returned as [32, 128].
-    """
     def __init__(self, root, subject_ids, all_subject_ids_map):
         self.root = root
         self.data_cache = {}
@@ -88,7 +74,7 @@ class AVED_AAD_Dataset(Dataset):
 
             eeg_data = torch.tensor(data['eeg'], dtype=torch.float32)
 
-            # Same per-sample min-max normalization used by the original DTU code.
+                                                                                  
             eeg_min = torch.min(eeg_data, dim=-1, keepdim=True)[0]
             eeg_max = torch.max(eeg_data, dim=-1, keepdim=True)[0]
             eeg_normalized = (eeg_data - eeg_min) / (
@@ -134,7 +120,7 @@ class AVED_AAD_Dataset(Dataset):
         subject_data = self.data_cache[s_id]
         eeg = subject_data['eeg'][sample_idx]
 
-        # AVED code uses 32 channels x 128 samples.
+                                                   
         if eeg.dim() == 3:
             eeg = eeg.squeeze(0)
 
@@ -181,9 +167,8 @@ CHANNEL_NAMES_32 = [
 
 
 def get_spatial_regions_32():
-    """
-    Same 10-region definition used by the AVED reference code.
-    """
+
+
     return {
         "Pre-Frontal": ["FP1", "FP2"],
         "Frontal": ["FZ", "F3", "F4"],
@@ -199,9 +184,8 @@ def get_spatial_regions_32():
 
 
 def get_spatial_masks(device, num_channels=32):
-    """
-    Creates the 10 anatomical masks for the AVED 32-channel layout.
-    """
+
+
     regions = get_spatial_regions_32()
     active_channels = CHANNEL_NAMES_32[:num_channels]
     ch_to_idx = {ch: idx for idx, ch in enumerate(active_channels)}
@@ -297,8 +281,6 @@ class PatchEmbeddingSpatial(nn.Module):
         return self.encoder(x.unsqueeze(1).reshape(B * C, 1, T)).view(B, C, -1)
 
 
-
-
 class Disentangled_NeuroMask(nn.Module):
     def __init__(self,
                  chn: int, time_sample_num: int, patch_size: int, spa_dim: int,
@@ -334,10 +316,6 @@ class Disentangled_NeuroMask(nn.Module):
             nn.Linear(emb_size, 1)
         )
         
-
-
-
-
 
 
         self.nsaf_W = nn.Linear(emb_size * 2, emb_size * 2, bias=True)
@@ -384,7 +362,7 @@ class Disentangled_NeuroMask(nn.Module):
             nn.init.constant_(m.weight, 1.0)
     
     def _extract_single_branch_features(self, x: torch.Tensor):
-        """Helper to run the dual-branch transformer on a single input tensor (Full or Masked)"""
+
         x_embed_temporal = self.temporal_embedding(x) + self.pos_embedding_temporal
         x_temporal = self.temporal_transformer(x_embed_temporal)
         x_t = x_temporal.mean(dim=1)
@@ -398,10 +376,8 @@ class Disentangled_NeuroMask(nn.Module):
         return torch.cat([x_t, x_s], dim=-1)
 
     def extract_disentangled_features(self, x: torch.Tensor):
-        """
-        Main Feature Extraction with NeuroMask Fusion.
-        Computes features for Full Signal + 10 Regions, then fuses them using learned attention.
-        """
+
+
         B, C, T = x.shape
         device = x.device
 
@@ -422,11 +398,8 @@ class Disentangled_NeuroMask(nn.Module):
             feature_stack = torch.cat(feature_stack, dim=1)
 
 
-
-
             nsaf_hidden = torch.tanh(self.nsaf_W(feature_stack))
             view_scores = self.nsaf_w(nsaf_hidden).squeeze(-1)
-
 
 
             attention_weights = torch.softmax(view_scores, dim=1)
@@ -484,8 +457,6 @@ class Disentangled_NeuroMask(nn.Module):
         label_output = self.label_classifier(z_task)
 
 
-
-
         reversed_z_task = self.grl(z_task, alpha)
         domain_output = self.domain_classifier(reversed_z_task)
 
@@ -500,15 +471,8 @@ class Disentangled_NeuroMask(nn.Module):
 
     @torch.no_grad()
     def get_nsaf_attention(self, x: torch.Tensor):
-        """Return sample-dependent NSAF coefficients for an EEG batch.
 
-        Args:
-            x: EEG tensor of shape [B, C, T].
 
-        Returns:
-            Tensor of shape [B, 11]. Column 0 is the Full Signal coefficient
-            and columns 1--10 correspond to the ten anatomical regions.
-        """
         was_training = self.training
         self.eval()
         feat_dict = self.extract_disentangled_features(x)
@@ -517,10 +481,9 @@ class Disentangled_NeuroMask(nn.Module):
         return feat_dict["attention_weights"]
 
 
-
 @torch.no_grad()
 def average_nsaf_attention(model, dataloader, device):
-    """Average sample-dependent NSAF coefficients over EEG segments."""
+
     model.eval()
     attention_sum = None
     sample_count = 0
@@ -540,9 +503,6 @@ def average_nsaf_attention(model, dataloader, device):
         return None
 
     return (attention_sum / sample_count).detach().cpu().numpy()
-
-
-
 
 
 class DannTrainer:
@@ -635,16 +595,14 @@ class DannTrainer:
     def train_epoch(self, dataloader, epoch):
         return self.run_epoch(dataloader, mode='train', epoch=epoch)
     
-    def test_epoch(self, dataloader, epoch):
+    def validation_epoch(self, dataloader, epoch):
         metrics = self.run_epoch(dataloader, mode='test', epoch=epoch)
         if self.lr_scheduler:
             self.lr_scheduler.step(metrics['test_label_acc'].avg)
         return metrics
 
 
-
-
-def run_training_session_dann(train_loader, test_loader, config, num_domain_classes, fold_save_dir):
+def run_training_session_dann(train_loader, val_loader, test_loader, config, num_domain_classes, fold_save_dir):
     model = Disentangled_NeuroMask(
         chn=config.channel_size,
         time_sample_num=config.time_sample_num,
@@ -657,20 +615,20 @@ def run_training_session_dann(train_loader, test_loader, config, num_domain_clas
         num_heads=config.num_heads,
         use_neuromask=True
     ).to(config.device)
-    
+
     optimizer = optim.AdamW(model.parameters(), lr=config.learning_rate, weight_decay=config.weight_decay)
     lr_scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, "max", patience=config.patience, factor=config.factor)
     trainer = DannTrainer(model, optimizer, lr_scheduler, config)
-    
-    best_test_acc = 0
+
+    best_val_acc = float("-inf")
     training_history = []
-    
-    print(f"--- Starting NeuroMask Disentangled DANN Training ({num_domain_classes} domains) ---")
+
+    print(f"--- Starting NeuroMask Disentangled DANN Training ({num_domain_classes} training-subject domains) ---")
     for epoch in range(config.epochs):
         train_metrics = trainer.train_epoch(train_loader, epoch=epoch)
-        test_metrics = trainer.test_epoch(test_loader, epoch=epoch)
-        test_acc = test_metrics['test_label_acc'].avg
-        
+        val_metrics = trainer.validation_epoch(val_loader, epoch=epoch)
+        val_acc = val_metrics['test_label_acc'].avg
+
         epoch_info = {
             'epoch': epoch + 1,
             'train_label_loss': train_metrics['train_label_loss'].avg,
@@ -681,33 +639,35 @@ def run_training_session_dann(train_loader, test_loader, config, num_domain_clas
             'train_kl_loss': train_metrics['train_kl_loss'].avg,
             'train_label_acc': train_metrics['train_label_acc'].avg,
             'domain_acc': train_metrics['train_domain_acc'].avg,
-            'test_label_acc': test_acc,
+            'val_label_acc': val_acc,
             'learning_rate': get_lr(optimizer)
         }
         training_history.append(epoch_info)
-        
-        if (epoch + 1) % 10 == 0 or epoch == config.epochs - 1:
-            print(f"Epoch {epoch+1:03d}/{config.epochs} | L_Acc: {epoch_info['train_label_acc']:.2%}, D_Acc: {epoch_info['domain_acc']:.2%}, Test: {epoch_info['test_label_acc']:.2%}")
 
-        if test_acc > best_test_acc:
-            best_test_acc = test_acc
+        if (epoch + 1) % 10 == 0 or epoch == config.epochs - 1:
+            print(f"Epoch {epoch+1:03d}/{config.epochs} | L_Acc: {epoch_info['train_label_acc']:.2%}, D_Acc: {epoch_info['domain_acc']:.2%}, Val: {epoch_info['val_label_acc']:.2%}")
+
+        if val_acc > best_val_acc:
+            best_val_acc = val_acc
             torch.save({
                 'model_state_dict': model.state_dict(),
-                'acc': best_test_acc
+                'best_val_acc': best_val_acc,
+                'epoch': epoch + 1
             }, os.path.join(fold_save_dir, "best_model.pt"))
 
-    print(f"Fold training complete! Best Test Accuracy: {best_test_acc:.4f}\n")
-    
+    print(f"Fold training complete! Best Validation Accuracy: {best_val_acc:.4f}\\n")
 
     pd.DataFrame(training_history).to_csv(os.path.join(fold_save_dir, "training_history.csv"), index=False)
-    
-
 
     checkpoint = torch.load(
         os.path.join(fold_save_dir, "best_model.pt"),
         map_location=config.device
     )
     model.load_state_dict(checkpoint['model_state_dict'])
+
+    test_metrics = trainer.run_epoch(test_loader, mode='test', epoch=config.epochs)
+    final_test_acc = test_metrics['test_label_acc'].avg
+    print(f"Final Held-out Test Accuracy: {final_test_acc:.4f}\\n")
 
     mean_attention = average_nsaf_attention(model, test_loader, config.device)
     if mean_attention is not None:
@@ -720,11 +680,10 @@ def run_training_session_dann(train_loader, test_loader, config, num_domain_clas
             os.path.join(fold_save_dir, "nsaf_attention_test_subject.csv"),
             index=False
         )
-        print("\nMean sample-dependent NSAF attention on held-out subject:")
+        print("\\nMean sample-dependent NSAF attention on held-out subject:")
         print(attention_df.to_string(index=False))
 
-    return best_test_acc
-
+    return final_test_acc
 
 
 class TrainingConfig:
@@ -734,39 +693,39 @@ class TrainingConfig:
         self.save_dir = "./AVED_DTU_NeuroMask_results"
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-        # Data
+              
         self.batch_size = 64
         self.num_workers = 4
 
-        # Training: kept the same as the original DTU model
+                                                           
         self.learning_rate = 1e-4
         self.epochs = 100
         self.weight_decay = 1e-3
         self.patience = 10
         self.factor = 0.5
 
-        # Loss weights: unchanged from DTU model
+                                                
         self.lambda_recon = 0.5
         self.alpha_ortho = 3.0
         self.gamma_suff = 0.2
         self.beta_kl = 0.001
 
-        # AVED input dimensions
+                               
         self.channel_size = 32
         self.time_sample_num = 128
         self.patch_size = 16
 
-        # Model dimensions: unchanged from DTU model
+                                                    
         self.spa_dim = 16
         self.emb_size = 128
         self.depth = 2
         self.num_heads = 8
 
-        # AVED has 10 subjects.
+                               
         self.all_subject_ids = [str(i) for i in range(1, 11)]
 
-        # Set to 0 for all 10 folds.
-        # Set to 3 if you intentionally want to resume from subject 4.
+                                    
+                                                                      
         self.start_fold_index = 0
 
         self.timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
@@ -815,23 +774,35 @@ def main():
             )
             os.makedirs(fold_save_dir, exist_ok=True)
 
-            # LOSO:
-            # The held-out subject is NEVER included in the training domains.
             train_ids = [
                 sid for sid in all_subject_ids
                 if sid != test_subject_id
             ]
 
+            rng = np.random.RandomState(42 + fold_num)
+            shuffled_ids = train_ids.copy()
+            rng.shuffle(shuffled_ids)
+
+            val_count = max(1, round(0.20 * len(shuffled_ids)))
+            val_ids = shuffled_ids[:val_count]
+            fit_ids = shuffled_ids[val_count:]
+
             domain_map = {
-                s_id: idx for idx, s_id in enumerate(train_ids)
+                s_id: idx for idx, s_id in enumerate(fit_ids)
             }
 
-            print(f"Train Subjects ({len(train_ids)}): {train_ids}")
-            print(f"Test Subject: {test_subject_id}")
+            print(f"Training Subjects ({len(fit_ids)}): {fit_ids}")
+            print(f"Validation Subjects ({len(val_ids)}): {val_ids}")
+            print(f"Held-out Test Subject: {test_subject_id}")
 
             train_dataset = AVED_AAD_Dataset(
                 config.data_root,
-                train_ids,
+                fit_ids,
+                domain_map
+            )
+            val_dataset = AVED_AAD_Dataset(
+                config.data_root,
+                val_ids,
                 domain_map
             )
             test_dataset = AVED_AAD_Dataset(
@@ -848,6 +819,14 @@ def main():
                 pin_memory=True
             )
 
+            val_loader = DataLoader(
+                val_dataset,
+                batch_size=config.batch_size,
+                shuffle=False,
+                num_workers=config.num_workers,
+                pin_memory=True
+            )
+
             test_loader = DataLoader(
                 test_dataset,
                 batch_size=config.batch_size,
@@ -857,20 +836,22 @@ def main():
             )
 
             print(f"Train samples: {len(train_dataset)}")
-            print(f"Test samples:  {len(test_dataset)}")
+            print(f"Validation samples: {len(val_dataset)}")
+            print(f"Test samples: {len(test_dataset)}")
 
-            best_acc_for_fold = run_training_session_dann(
+            final_test_acc = run_training_session_dann(
                 train_loader,
+                val_loader,
                 test_loader,
                 config,
-                num_domain_classes=len(train_ids),
+                num_domain_classes=len(fit_ids),
                 fold_save_dir=fold_save_dir
             )
 
             all_folds_results.append({
                 "fold": fold_num,
                 "test_subject": test_subject_id,
-                "best_accuracy": best_acc_for_fold
+                "test_accuracy": final_test_acc
             })
 
         print("\n" + "=" * 80)
@@ -880,8 +861,8 @@ def main():
         results_df = pd.DataFrame(all_folds_results)
 
         if len(results_df) > 0:
-            mean_accuracy = results_df["best_accuracy"].mean()
-            std_accuracy = results_df["best_accuracy"].std(ddof=0)
+            mean_accuracy = results_df["test_accuracy"].mean()
+            std_accuracy = results_df["test_accuracy"].std(ddof=0)
 
             print(results_df.to_string(index=False))
             print(
