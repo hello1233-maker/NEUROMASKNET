@@ -22,16 +22,12 @@ from torch.nn.init import trunc_normal_
 import matplotlib.pyplot as plt
 from sklearn.manifold import TSNE
 
-
 def set_seed(seed=42):
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
-
-
-
 
 class AvgMeter:
     def __init__(self, name="Metric"):
@@ -50,23 +46,7 @@ def get_lr(optimizer):
     for param_group in optimizer.param_groups:
         return param_group["lr"]
 
-
-
-
 class KUL_AAD_Dataset(Dataset):
-    """
-    KUL loader adapted to the exact Disentangled_NeuroMask model/training
-    pipeline used for the DTU version.
-
-    Expected files:
-        root/s1.npz, root/s2.npz, ..., root/s16.npz
-
-    Expected NPZ keys:
-        eeg : EEG segments
-        ear : binary attended-direction labels
-
-    Each sample is returned as [64, 128].
-    """
     def __init__(self, root, subject_ids, all_subject_ids_map):
         self.root = root
         self.data_cache = {}
@@ -87,7 +67,6 @@ class KUL_AAD_Dataset(Dataset):
 
             eeg_data = torch.tensor(data["eeg"], dtype=torch.float32)
 
-            # Same per-sample min-max normalization as the supplied KUL code.
             eeg_min = torch.min(eeg_data, dim=-1, keepdim=True)[0]
             eeg_max = torch.max(eeg_data, dim=-1, keepdim=True)[0]
             eeg_normalized = (eeg_data - eeg_min) / (
@@ -133,7 +112,6 @@ class KUL_AAD_Dataset(Dataset):
         eeg = subject_data["eeg"][sample_idx]
         direction_label = subject_data["direction_label"][sample_idx]
 
-        # Accept both [64,128] and [128,64], always return [64,128].
         if eeg.dim() == 3:
             eeg = eeg.squeeze(0)
 
@@ -153,7 +131,6 @@ class KUL_AAD_Dataset(Dataset):
         domain_label = self.domain_label_map.get(s_id, -1)
         return eeg, direction_label, torch.tensor(domain_label, dtype=torch.long)
 
-
 CHANNEL_NAMES_64 = [
     "Fp1", "Fp2", "AF7", "AF3", "AFz", "AF4", "AF8",
     "F7", "F5", "F3", "F1", "Fz", "F2", "F4", "F6", "F8",
@@ -166,7 +143,6 @@ CHANNEL_NAMES_64 = [
 ]
 
 def get_spatial_regions_64():
-    """10 spatial regions from the supplied KUL code."""
     return {
         "R1_Pre-Frontal": ["Fp1", "Fp2", "AF7", "AF3", "AFz", "AF4", "AF8"],
         "R2_Frontal": ["F1", "Fz", "F2"],
@@ -197,7 +173,6 @@ def get_spatial_masks(device, num_channels=64):
 
     return masks, region_names
 
-
 class GradientReversalFunction(Function):
     @staticmethod
     def forward(ctx, x, alpha):
@@ -218,14 +193,14 @@ class OrthogonalDecomposer(nn.Module):
     def __init__(self, hidden_size):
         super().__init__()
         self.hidden_size = hidden_size
-        self.P = nn.Parameter(torch.eye(hidden_size))  
+        self.P = nn.Parameter(torch.eye(hidden_size))
         self.ortho_reg = nn.MSELoss()
 
     def forward(self, z):
         z_task = torch.matmul(z, self.P)
         z_domain = z - z_task
         ortho_loss = self.ortho_reg(
-            torch.matmul(self.P.T, self.P), 
+            torch.matmul(self.P.T, self.P),
             torch.eye(self.hidden_size, device=z.device)
         )
         return z_task, z_domain, ortho_loss
@@ -240,7 +215,7 @@ class Stem(nn.Module):
 
         ks_list = [max(3, kernel_size // (2**i)) for i in range(radix)]
         ks_list = [k if k % 2 == 1 else k + 1 for k in ks_list]
-        
+
         self.tconv = nn.ModuleList([
             nn.Sequential(
                 nn.Conv1d(out_planes, out_planes, ks, 1, padding=ks // 2, bias=False, groups=out_planes),
@@ -249,7 +224,7 @@ class Stem(nn.Module):
         ])
         self.downSampling = nn.AvgPool1d(patch_size, stride=patch_size)
         self.dp = nn.Dropout(0.5)
-        
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         out = self.bn1(self.sconv(x))
         branches = torch.split(out, self.out_planes, dim=1) if self.radix > 1 else [out]
@@ -275,9 +250,6 @@ class PatchEmbeddingSpatial(nn.Module):
         B, C, T = x.shape
         return self.encoder(x.unsqueeze(1).reshape(B * C, 1, T)).view(B, C, -1)
 
-
-
-
 class Disentangled_NeuroMask(nn.Module):
     def __init__(self,
                  chn: int, time_sample_num: int, patch_size: int, spa_dim: int,
@@ -285,21 +257,20 @@ class Disentangled_NeuroMask(nn.Module):
                  emb_size: int = 128, depth: int = 2, num_heads: int = 8,
                  use_neuromask: bool = True):
         super().__init__()
-        
+
         self.use_neuromask = use_neuromask
         self.chn = chn
         self.emb_size = emb_size
-        
 
         self.temporal_embedding = PatchEmbeddingTemporal(chn, patch_size, emb_size)
         self.spatial_embedding = PatchEmbeddingSpatial(spa_dim, emb_size)
-        
+
         self.P = time_sample_num // patch_size
         self.C = chn
-        
+
         self.pos_embedding_temporal = nn.Parameter(torch.randn(1, self.P, emb_size))
         self.pos_embedding_spatial = nn.Parameter(torch.randn(1, self.C, emb_size))
-        
+
         encoder_layer = lambda: nn.TransformerEncoderLayer(
             d_model=emb_size, nhead=num_heads, dim_feedforward=emb_size * 4,
             dropout=0.5, activation='gelu', batch_first=True
@@ -312,12 +283,6 @@ class Disentangled_NeuroMask(nn.Module):
             nn.Tanh(),
             nn.Linear(emb_size, 1)
         )
-        
-
-
-
-
-
 
         self.nsaf_W = nn.Linear(emb_size * 2, emb_size * 2, bias=True)
         self.nsaf_w = nn.Linear(emb_size * 2, 1, bias=False)
@@ -327,13 +292,11 @@ class Disentangled_NeuroMask(nn.Module):
             nn.LeakyReLU(0.2)
         )
         self.ortho_decomposer = OrthogonalDecomposer(emb_size)
-        
 
         self.domain_classifier_bottleneck = nn.Sequential(
             nn.Linear(emb_size, 64), nn.ReLU(), nn.Linear(64, num_domain_classes)
         )
         self.kl_div = nn.KLDivLoss(reduction="batchmean")
-        
 
         self.decoder_conv = nn.Sequential(
             nn.ConvTranspose1d(1, chn, kernel_size=4, stride=2, padding=1),
@@ -341,7 +304,7 @@ class Disentangled_NeuroMask(nn.Module):
             nn.AdaptiveAvgPool1d(emb_size)
         )
         self.decoder_linear = nn.Linear(emb_size, time_sample_num)
-        
+
         self.grl = GradientReversalLayer()
         self.label_classifier = nn.Sequential(
             nn.Linear(emb_size, 64), nn.ReLU(), nn.Dropout(0.2),
@@ -351,7 +314,7 @@ class Disentangled_NeuroMask(nn.Module):
             nn.Linear(emb_size, 64), nn.ReLU(), nn.Dropout(0.2),
             nn.Linear(64, num_domain_classes)
         )
-        
+
         self.apply(self._init_weights)
 
     def _init_weights(self, m: nn.Module):
@@ -361,55 +324,41 @@ class Disentangled_NeuroMask(nn.Module):
         elif isinstance(m, nn.LayerNorm):
             nn.init.constant_(m.bias, 0)
             nn.init.constant_(m.weight, 1.0)
-    
+
     def _extract_single_branch_features(self, x: torch.Tensor):
-        """Helper to run the dual-branch transformer on a single input tensor (Full or Masked)"""
         x_embed_temporal = self.temporal_embedding(x) + self.pos_embedding_temporal
         x_temporal = self.temporal_transformer(x_embed_temporal)
         x_t = x_temporal.mean(dim=1)
-        
+
         x_embed_spatial = self.spatial_embedding(x) + self.pos_embedding_spatial
         x_spatial = self.spatial_transformer(x_embed_spatial)
         attn_scores = self.spatial_attn_pool(x_spatial)
         attn_weights = torch.softmax(attn_scores, dim=1)
         x_s = torch.sum(attn_weights * x_spatial, dim=1)
-        
+
         return torch.cat([x_t, x_s], dim=-1)
 
     def extract_disentangled_features(self, x: torch.Tensor):
-        """
-        Main Feature Extraction with NeuroMask Fusion.
-        Computes features for Full Signal + 10 Regions, then fuses them using learned attention.
-        """
         B, C, T = x.shape
         device = x.device
 
         if self.use_neuromask:
             spatial_masks, _ = get_spatial_masks(device, num_channels=C)
-            
 
             full_feat = self._extract_single_branch_features(x)
             feature_stack = [full_feat.unsqueeze(1)]
-
 
             for mask in spatial_masks:
                 x_masked = x * mask.view(1, C, 1)
                 region_feat = self._extract_single_branch_features(x_masked)
                 feature_stack.append(region_feat.unsqueeze(1))
-            
 
             feature_stack = torch.cat(feature_stack, dim=1)
-
-
-
 
             nsaf_hidden = torch.tanh(self.nsaf_W(feature_stack))
             view_scores = self.nsaf_w(nsaf_hidden).squeeze(-1)
 
-
-
             attention_weights = torch.softmax(view_scores, dim=1)
-
 
             z_fused_input = torch.sum(
                 feature_stack * attention_weights.unsqueeze(-1),
@@ -419,7 +368,6 @@ class Disentangled_NeuroMask(nn.Module):
 
             z_fused_input = self._extract_single_branch_features(x)
             attention_weights = None
-
 
         z = self.encoding_head(z_fused_input)
         z_task, z_domain, ortho_loss = self.ortho_decomposer(z)
@@ -435,12 +383,11 @@ class Disentangled_NeuroMask(nn.Module):
 
     def forward(self, x: torch.Tensor, alpha: float = 1.0):
         feat_dict = self.extract_disentangled_features(x)
-        
+
         z = feat_dict["z"]
         z_task = feat_dict["z_task"]
         z_domain = feat_dict["z_domain"]
         ortho_loss = feat_dict["ortho_loss"]
-
 
         domain_logits_z = self.domain_classifier_bottleneck(z)
         domain_logits_z_domain = self.domain_classifier_bottleneck(z_domain)
@@ -448,46 +395,32 @@ class Disentangled_NeuroMask(nn.Module):
             F.log_softmax(domain_logits_z_domain, dim=1),
             F.softmax(domain_logits_z, dim=1)
         )
-        
+
         mu = z_domain.mean(dim=1, keepdim=True)
         sigma = z_domain.std(dim=1, keepdim=True) + 1e-8
         kl_loss = 0.5 * (mu**2 + sigma**2 - 1 - torch.log(sigma**2)).mean()
-
 
         z_combined_for_decoder = torch.cat([z_task, z_domain], dim=1)
         z_reshaped_for_decoder = z_combined_for_decoder.unsqueeze(1)
         x_decoded_conv = self.decoder_conv(z_reshaped_for_decoder)
         reconstructed_x = self.decoder_linear(x_decoded_conv)
 
-
         label_output = self.label_classifier(z_task)
-
-
-
 
         reversed_z_task = self.grl(z_task, alpha)
         domain_output = self.domain_classifier(reversed_z_task)
 
         return (
-            label_output, 
-            domain_output, 
-            reconstructed_x, 
-            ortho_loss, 
-            sufficiency_loss, 
+            label_output,
+            domain_output,
+            reconstructed_x,
+            ortho_loss,
+            sufficiency_loss,
             kl_loss
         )
 
     @torch.no_grad()
     def get_nsaf_attention(self, x: torch.Tensor):
-        """Return sample-dependent NSAF coefficients for an EEG batch.
-
-        Args:
-            x: EEG tensor of shape [B, C, T].
-
-        Returns:
-            Tensor of shape [B, 11]. Column 0 is the Full Signal coefficient
-            and columns 1--10 correspond to the ten anatomical regions.
-        """
         was_training = self.training
         self.eval()
         feat_dict = self.extract_disentangled_features(x)
@@ -495,11 +428,8 @@ class Disentangled_NeuroMask(nn.Module):
             self.train()
         return feat_dict["attention_weights"]
 
-
-
 @torch.no_grad()
 def average_nsaf_attention(model, dataloader, device):
-    """Average sample-dependent NSAF coefficients over EEG segments."""
     model.eval()
     attention_sum = None
     sample_count = 0
@@ -519,10 +449,6 @@ def average_nsaf_attention(model, dataloader, device):
         return None
 
     return (attention_sum / sample_count).detach().cpu().numpy()
-
-
-
-
 
 class DannTrainer:
     def __init__(self, model, optimizer=None, lr_scheduler=None, config=None):
@@ -554,9 +480,9 @@ class DannTrainer:
         self.model.train() if mode == 'train' else self.model.eval()
         for key, meter in self.metrics.items():
             meter.reset()
-        
+
         pbar = tqdm(dataloader, desc=f"Epoch {epoch+1}/{self.config.epochs} [{mode.capitalize()}]")
-        
+
         with torch.set_grad_enabled(mode == 'train'):
             for batch in pbar:
                 eeg, direction_labels, domain_labels = [d.to(self.config.device) for d in batch]
@@ -564,16 +490,14 @@ class DannTrainer:
                 if mode == 'train':
                     p = (epoch * len(dataloader) + pbar.n) / (self.config.epochs * len(dataloader))
                     alpha = 2. / (1. + math.exp(-10 * p)) - 1
-                    
+
                     self.optimizer.zero_grad()
-                    
+
                     label_output, domain_output, recon_eeg, ortho_loss, suff_loss, kl_loss = self.model(eeg, alpha=alpha)
-                    
+
                     loss_label = self.label_criterion(label_output, direction_labels)
                     loss_domain = self.domain_criterion(domain_output, domain_labels)
                     loss_recon = self.recon_criterion(recon_eeg, eeg)
-                    
-
 
                     total_loss = (
                         loss_label +
@@ -583,10 +507,10 @@ class DannTrainer:
                         self.config.gamma_suff * suff_loss +
                         self.config.beta_kl * kl_loss
                     )
-                    
+
                     total_loss.backward()
                     self.optimizer.step()
-                    
+
                     self.metrics['train_total_loss'].update(total_loss.item(), eeg.size(0))
                     self.metrics['train_label_loss'].update(loss_label.item(), eeg.size(0))
                     self.metrics['train_domain_loss'].update(loss_domain.item(), eeg.size(0))
@@ -596,7 +520,7 @@ class DannTrainer:
                     self.metrics['train_kl_loss'].update(kl_loss.item(), eeg.size(0))
                     self.metrics['train_label_acc'].update((label_output.argmax(1) == direction_labels).float().mean().item(), eeg.size(0))
                     self.metrics['train_domain_acc'].update((domain_output.argmax(1) == domain_labels).float().mean().item(), eeg.size(0))
-                    
+
                     pbar.set_postfix({
                         'L_Acc': f"{self.metrics['train_label_acc'].avg:.2%}",
                         'D_Acc': f"{self.metrics['train_domain_acc'].avg:.2%}",
@@ -608,22 +532,19 @@ class DannTrainer:
                     self.metrics['test_label_loss'].update(loss_label.item(), eeg.size(0))
                     self.metrics['test_label_acc'].update((label_output.argmax(1) == direction_labels).float().mean().item(), eeg.size(0))
                     pbar.set_postfix({'Acc': f"{self.metrics['test_label_acc'].avg:.2%}"})
-        
+
         return self.metrics
 
     def train_epoch(self, dataloader, epoch):
         return self.run_epoch(dataloader, mode='train', epoch=epoch)
-    
-    def test_epoch(self, dataloader, epoch):
+
+    def validation_epoch(self, dataloader, epoch):
         metrics = self.run_epoch(dataloader, mode='test', epoch=epoch)
         if self.lr_scheduler:
             self.lr_scheduler.step(metrics['test_label_acc'].avg)
         return metrics
 
-
-
-
-def run_training_session_dann(train_loader, test_loader, config, num_domain_classes, fold_save_dir):
+def run_training_session_dann(train_loader, val_loader, test_loader, config, num_domain_classes, fold_save_dir):
     model = Disentangled_NeuroMask(
         chn=config.channel_size,
         time_sample_num=config.time_sample_num,
@@ -636,20 +557,20 @@ def run_training_session_dann(train_loader, test_loader, config, num_domain_clas
         num_heads=config.num_heads,
         use_neuromask=True
     ).to(config.device)
-    
+
     optimizer = optim.AdamW(model.parameters(), lr=config.learning_rate, weight_decay=config.weight_decay)
     lr_scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, "max", patience=config.patience, factor=config.factor)
     trainer = DannTrainer(model, optimizer, lr_scheduler, config)
-    
-    best_test_acc = 0
+
+    best_val_acc = float("-inf")
     training_history = []
-    
+
     print(f"--- Starting NeuroMask Disentangled DANN Training ({num_domain_classes} domains) ---")
     for epoch in range(config.epochs):
         train_metrics = trainer.train_epoch(train_loader, epoch=epoch)
-        test_metrics = trainer.test_epoch(test_loader, epoch=epoch)
-        test_acc = test_metrics['test_label_acc'].avg
-        
+        val_metrics = trainer.validation_epoch(val_loader, epoch=epoch)
+        val_acc = val_metrics['test_label_acc'].avg
+
         epoch_info = {
             'epoch': epoch + 1,
             'train_label_loss': train_metrics['train_label_loss'].avg,
@@ -660,27 +581,23 @@ def run_training_session_dann(train_loader, test_loader, config, num_domain_clas
             'train_kl_loss': train_metrics['train_kl_loss'].avg,
             'train_label_acc': train_metrics['train_label_acc'].avg,
             'domain_acc': train_metrics['train_domain_acc'].avg,
-            'test_label_acc': test_acc,
+            'validation_accuracy': val_acc,
             'learning_rate': get_lr(optimizer)
         }
         training_history.append(epoch_info)
-        
-        if (epoch + 1) % 10 == 0 or epoch == config.epochs - 1:
-            print(f"Epoch {epoch+1:03d}/{config.epochs} | L_Acc: {epoch_info['train_label_acc']:.2%}, D_Acc: {epoch_info['domain_acc']:.2%}, Test: {epoch_info['test_label_acc']:.2%}")
 
-        if test_acc > best_test_acc:
-            best_test_acc = test_acc
+        if (epoch + 1) % 10 == 0 or epoch == config.epochs - 1:
+            print(f"Epoch {epoch+1:03d}/{config.epochs} | L_Acc: {epoch_info['train_label_acc']:.2%}, D_Acc: {epoch_info['domain_acc']:.2%}, Val: {epoch_info['validation_accuracy']:.2%}")
+
+        if val_acc > best_val_acc:
+            best_val_acc = val_acc
             torch.save({
                 'model_state_dict': model.state_dict(),
-                'acc': best_test_acc
+                'acc': best_val_acc
             }, os.path.join(fold_save_dir, "best_model.pt"))
 
-    print(f"Fold training complete! Best Test Accuracy: {best_test_acc:.4f}\n")
-    
-
+    print(f"Fold training complete! Best Validation Accuracy: {best_val_acc:.4f}\n")
     pd.DataFrame(training_history).to_csv(os.path.join(fold_save_dir, "training_history.csv"), index=False)
-    
-
 
     checkpoint = torch.load(
         os.path.join(fold_save_dir, "best_model.pt"),
@@ -688,9 +605,13 @@ def run_training_session_dann(train_loader, test_loader, config, num_domain_clas
     )
     model.load_state_dict(checkpoint['model_state_dict'])
 
+    test_metrics = trainer.run_epoch(test_loader, mode='test', epoch=config.epochs)
+    final_test_acc = test_metrics['test_label_acc'].avg
+    print(f"Final held-out Test Accuracy: {final_test_acc:.4f}")
+
     mean_attention = average_nsaf_attention(model, test_loader, config.device)
     if mean_attention is not None:
-        view_names = ["Full Signal"] + list(get_spatial_regions_32().keys())
+        view_names = ["Full Signal"] + list(get_spatial_regions_64().keys())
         attention_df = pd.DataFrame({
             "view": view_names,
             "mean_attention": mean_attention
@@ -702,9 +623,7 @@ def run_training_session_dann(train_loader, test_loader, config, num_domain_clas
         print("\nMean sample-dependent NSAF attention on held-out subject:")
         print(attention_df.to_string(index=False))
 
-    return best_test_acc
-
-
+    return final_test_acc
 
 class TrainingConfig:
     def __init__(self):
@@ -713,7 +632,6 @@ class TrainingConfig:
         self.save_dir = "./KUL_Disentangled_NeuroMask_results"
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-        # KUL settings from the supplied KUL code
         self.batch_size = 128
         self.num_workers = 4
         self.learning_rate = 1e-4
@@ -722,27 +640,22 @@ class TrainingConfig:
         self.patience = 10
         self.factor = 0.5
 
-        # Loss weights kept from the DTU model
         self.lambda_recon = 0.5
         self.alpha_ortho = 3.0
         self.gamma_suff = 0.2
         self.beta_kl = 0.001
 
-        # KUL dimensions
         self.channel_size = 64
         self.time_sample_num = 128
         self.patch_size = 16
 
-        # DTU model dimensions unchanged
         self.spa_dim = 16
         self.emb_size = 128
         self.depth = 2
         self.num_heads = 8
 
-        # KUL has 16 subjects
         self.all_subject_ids = [str(i) for i in range(1, 17)]
 
-        # 0 = all 16 LOSO folds. Set to 5 to resume from subject 6.
         self.start_fold_index = 0
 
         self.timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
@@ -791,30 +704,24 @@ def main():
             )
             os.makedirs(fold_save_dir, exist_ok=True)
 
-            # LOSO:
-            # The held-out subject is NEVER included in the training domains.
-            train_ids = [
-                sid for sid in all_subject_ids
-                if sid != test_subject_id
-            ]
+            remaining_ids = [sid for sid in all_subject_ids if sid != test_subject_id]
+            rng = np.random.RandomState(42 + fold_num)
+            shuffled_ids = remaining_ids.copy()
+            rng.shuffle(shuffled_ids)
 
-            domain_map = {
-                s_id: idx for idx, s_id in enumerate(train_ids)
-            }
+            val_count = max(1, round(0.20 * len(shuffled_ids)))
+            val_ids = shuffled_ids[:val_count]
+            train_ids = shuffled_ids[val_count:]
 
-            print(f"Train Subjects ({len(train_ids)}): {train_ids}")
+            domain_map = {s_id: idx for idx, s_id in enumerate(train_ids)}
+
+            print(f"Training Subjects ({len(train_ids)}): {train_ids}")
+            print(f"Validation Subjects ({len(val_ids)}): {val_ids}")
             print(f"Test Subject: {test_subject_id}")
 
-            train_dataset = KUL_AAD_Dataset(
-                config.data_root,
-                train_ids,
-                domain_map
-            )
-            test_dataset = KUL_AAD_Dataset(
-                config.data_root,
-                [test_subject_id],
-                domain_map
-            )
+            train_dataset = KUL_AAD_Dataset(config.data_root, train_ids, domain_map)
+            val_dataset = KUL_AAD_Dataset(config.data_root, val_ids, domain_map)
+            test_dataset = KUL_AAD_Dataset(config.data_root, [test_subject_id], domain_map)
 
             train_loader = DataLoader(
                 train_dataset,
@@ -823,7 +730,13 @@ def main():
                 num_workers=config.num_workers,
                 pin_memory=True
             )
-
+            val_loader = DataLoader(
+                val_dataset,
+                batch_size=config.batch_size,
+                shuffle=False,
+                num_workers=config.num_workers,
+                pin_memory=True
+            )
             test_loader = DataLoader(
                 test_dataset,
                 batch_size=config.batch_size,
@@ -832,11 +745,13 @@ def main():
                 pin_memory=True
             )
 
-            print(f"Train samples: {len(train_dataset)}")
-            print(f"Test samples:  {len(test_dataset)}")
+            print(f"Training samples:   {len(train_dataset)}")
+            print(f"Validation samples: {len(val_dataset)}")
+            print(f"Test samples:       {len(test_dataset)}")
 
-            best_acc_for_fold = run_training_session_dann(
+            test_acc_for_fold = run_training_session_dann(
                 train_loader,
+                val_loader,
                 test_loader,
                 config,
                 num_domain_classes=len(train_ids),
@@ -846,7 +761,7 @@ def main():
             all_folds_results.append({
                 "fold": fold_num,
                 "test_subject": test_subject_id,
-                "best_accuracy": best_acc_for_fold
+                "test_accuracy": test_acc_for_fold
             })
 
         print("\n" + "=" * 80)
@@ -856,19 +771,16 @@ def main():
         results_df = pd.DataFrame(all_folds_results)
 
         if len(results_df) > 0:
-            mean_accuracy = results_df["best_accuracy"].mean()
-            std_accuracy = results_df["best_accuracy"].std(ddof=0)
+            mean_accuracy = results_df["test_accuracy"].mean()
+            std_accuracy = results_df["test_accuracy"].std(ddof=0)
 
             print(results_df.to_string(index=False))
-            print(
-                f"\nAverage Accuracy: "
-                f"{mean_accuracy:.4f} ± {std_accuracy:.4f}"
-            )
+            print(f"\nAverage Test Accuracy: {mean_accuracy:.4f} ± {std_accuracy:.4f}")
 
             summary_data = {
                 "dataset": config.dataset_name,
-                "mean_accuracy": float(mean_accuracy),
-                "std_dev_accuracy": float(std_accuracy),
+                "mean_test_accuracy": float(mean_accuracy),
+                "std_dev_test_accuracy": float(std_accuracy),
                 "processed_subjects": subjects_to_process,
                 "config": {
                     k: str(v) if isinstance(v, torch.device) else v
@@ -877,24 +789,16 @@ def main():
                 "results": all_folds_results
             }
 
-            with open(
-                os.path.join(main_results_dir, "summary.json"),
-                "w"
-            ) as f:
+            with open(os.path.join(main_results_dir, "summary.json"), "w") as f:
                 json.dump(summary_data, f, indent=4)
 
-            results_df.to_csv(
-                os.path.join(main_results_dir, "summary.csv"),
-                index=False
-            )
-
+            results_df.to_csv(os.path.join(main_results_dir, "summary.csv"), index=False)
             print(f"Results saved to: {main_results_dir}")
 
     except Exception as e:
         print(f"\n❌ Error: {e}")
         import traceback
         traceback.print_exc()
-
 
 if __name__ == "__main__":
     main()
